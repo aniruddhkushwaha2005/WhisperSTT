@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Whisper STT — Speech to Text Studio</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=DM+Sans:wght@300;400;500;600&display=swap" rel="stylesheet" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.5/socket.io.min.js"></script>
+  <link rel="stylesheet" href="/static/css/style.css" />
+</head>
+<body>
+
+  <!-- ── Noise Texture Overlay ─────────────────────────────── -->
+  <div class="grain"></div>
+
+  <!-- ── Header ────────────────────────────────────────────── -->
+  <header class="site-header">
+    <div class="logo">
+      <span class="logo-icon">
+        <svg width="28" height="28" viewBox="0 0 28 28" fill="none">
+          <rect x="2" y="8" width="3" height="12" rx="1.5" fill="currentColor" opacity="0.4"/>
+          <rect x="7" y="4" width="3" height="20" rx="1.5" fill="currentColor" opacity="0.6"/>
+          <rect x="12" y="1" width="3" height="26" rx="1.5" fill="currentColor"/>
+          <rect x="17" y="5" width="3" height="18" rx="1.5" fill="currentColor" opacity="0.7"/>
+          <rect x="22" y="10" width="3" height="8" rx="1.5" fill="currentColor" opacity="0.4"/>
+        </svg>
+      </span>
+      <span class="logo-text">Whisper<em>STT</em></span>
+    </div>
+
+    <nav class="header-nav">
+      <button class="nav-btn active" data-tab="file" onclick="switchTab('file')">File Upload</button>
+      <button class="nav-btn" data-tab="live" onclick="switchTab('live')">Live Record</button>
+    </nav>
+
+    <div class="model-selector">
+      <label class="selector-label">Model</label>
+      <div class="custom-select">
+        <select id="modelSelect" onchange="switchModel(this.value)">
+          {% for m in model_sizes %}
+          <option value="{{ m }}" {% if m == current_model %}selected{% endif %}>{{ m }}</option>
+          {% endfor %}
+        </select>
+        <span class="select-arrow">↓</span>
+      </div>
+      <span class="model-status" id="modelStatus">ready</span>
+    </div>
+  </header>
+
+  <!-- ── Main ───────────────────────────────────────────────── -->
+  <main class="main-wrap">
+
+    <!-- ════ FILE TAB ══════════════════════════════════════════ -->
+    <section class="tab-panel active" id="tab-file">
+
+      <div class="panel-left">
+        <h2 class="panel-title">Upload Audio / Video</h2>
+        <p class="panel-sub">Drop a file or click to browse. Supports MP3, WAV, FLAC, M4A, MP4, WEBM & more.</p>
+
+        <!-- Drop Zone -->
+        <div class="drop-zone" id="dropZone"
+             ondragover="handleDragOver(event)"
+             ondragleave="handleDragLeave(event)"
+             ondrop="handleDrop(event)"
+             onclick="document.getElementById('fileInput').click()">
+          <div class="drop-icon">
+            <svg width="48" height="48" viewBox="0 0 48 48" fill="none">
+              <circle cx="24" cy="24" r="22" stroke="currentColor" stroke-width="1.5" stroke-dasharray="4 3"/>
+              <path d="M24 32V18M24 18L18 24M24 18L30 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </div>
+          <p class="drop-text">Drag & drop your file here</p>
+          <p class="drop-hint">or click to browse files</p>
+          <input type="file" id="fileInput" accept="audio/*,video/*" hidden onchange="handleFileSelect(event)" />
+        </div>
+
+        <!-- Selected File Info -->
+        <div class="file-info" id="fileInfo" style="display:none">
+          <div class="file-icon">🎵</div>
+          <div class="file-meta">
+            <span class="file-name" id="fileName">—</span>
+            <span class="file-size" id="fileSize">—</span>
+          </div>
+          <button class="clear-btn" onclick="clearFile()">✕</button>
+        </div>
+
+        <!-- Options Row -->
+        <div class="options-row">
+          <div class="opt-group">
+            <label class="opt-label">Language</label>
+            <div class="custom-select small">
+              <select id="langSelect">
+                <option value="">Auto Detect</option>
+                <option value="en">English</option>
+                <option value="hi">Hindi</option>
+                <option value="es">Spanish</option>
+                <option value="fr">French</option>
+                <option value="de">German</option>
+                <option value="zh">Chinese</option>
+                <option value="ja">Japanese</option>
+                <option value="ar">Arabic</option>
+                <option value="ru">Russian</option>
+                <option value="pt">Portuguese</option>
+              </select>
+              <span class="select-arrow">↓</span>
+            </div>
+          </div>
+
+          <div class="opt-group">
+            <label class="opt-label">Task</label>
+            <div class="custom-select small">
+              <select id="taskSelect">
+                <option value="transcribe">Transcribe</option>
+                <option value="translate">Translate → English</option>
+              </select>
+              <span class="select-arrow">↓</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Transcribe Button -->
+        <button class="primary-btn" id="transcribeBtn" onclick="transcribeFile()" disabled>
+          <span class="btn-icon">▶</span>
+          <span class="btn-label">Transcribe</span>
+        </button>
+
+        <!-- Progress -->
+        <div class="progress-wrap" id="progressWrap" style="display:none">
+          <div class="progress-bar">
+            <div class="progress-fill" id="progressFill"></div>
+          </div>
+          <span class="progress-label" id="progressLabel">Processing…</span>
+        </div>
+      </div>
+
+      <!-- RIGHT PANEL: Results -->
+      <div class="panel-right">
+        <div class="result-header">
+          <h3 class="result-title">Transcript</h3>
+          <div class="result-actions" id="resultActions" style="opacity:0;pointer-events:none">
+            <button class="icon-btn" onclick="copyText()" title="Copy">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="5" y="5" width="9" height="9" rx="1.5" stroke="currentColor" stroke-width="1.5"/><path d="M3 11H2a1 1 0 01-1-1V2a1 1 0 011-1h8a1 1 0 011 1v1" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+              Copy
+            </button>
+            <button class="icon-btn" onclick="downloadTxt()" title="Download TXT" id="dlBtn">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M8 2v9M8 11L5 8M8 11l3-3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M2 13h12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+              Download
+            </button>
+          </div>
+        </div>
+
+        <div class="result-meta" id="resultMeta" style="display:none">
+          <span class="meta-chip" id="metaLang">—</span>
+          <span class="meta-chip" id="metaTime">—</span>
+          <span class="meta-chip" id="metaModel">—</span>
+        </div>
+
+        <div class="result-box" id="resultBox">
+          <div class="empty-state">
+            <div class="empty-icon">
+              <svg width="56" height="56" viewBox="0 0 56 56" fill="none">
+                <circle cx="28" cy="28" r="26" stroke="currentColor" stroke-width="1" opacity="0.2"/>
+                <path d="M20 28c0-4.4 3.6-8 8-8s8 3.6 8 8-3.6 8-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" opacity="0.5"/>
+                <circle cx="28" cy="28" r="3" fill="currentColor" opacity="0.4"/>
+              </svg>
+            </div>
+            <p>Your transcript will appear here</p>
+          </div>
+        </div>
+
+        <!-- Segments Timeline -->
+        <div class="segments-wrap" id="segmentsWrap" style="display:none">
+          <h4 class="seg-title">Segments</h4>
+          <div class="segments-list" id="segmentsList"></div>
+        </div>
+      </div>
+
+    </section>
+
+    <!-- ════ LIVE TAB ══════════════════════════════════════════ -->
+    <section class="tab-panel" id="tab-live">
+
+      <div class="panel-left">
+        <h2 class="panel-title">Live Transcription</h2>
+        <p class="panel-sub">Speak into your microphone. Whisper will transcribe in near real-time using chunked audio streaming.</p>
+
+        <!-- Visualizer -->
+        <div class="visualizer-wrap">
+          <canvas id="vizCanvas" width="420" height="100"></canvas>
+          <div class="viz-label" id="vizLabel">Microphone Idle</div>
+        </div>
+
+        <!-- Live Controls -->
+        <div class="live-controls">
+          <button class="record-btn" id="recordBtn" onclick="toggleRecording()">
+            <span class="rec-dot"></span>
+            <span id="recordBtnLabel">Start Recording</span>
+          </button>
+
+          <div class="live-stats">
+            <div class="stat-item">
+              <span class="stat-val" id="statChunks">0</span>
+              <span class="stat-key">Chunks</span>
+            </div>
+            <div class="stat-item">
+              <span class="stat-val" id="statTime">00:00</span>
+              <span class="stat-key">Duration</span>
+            </div>
+          </div>
+        </div>
+
+        <p class="live-note">
+          ⚡ Audio is chunked every ~2 seconds and sent to Whisper for low-latency transcription. The model processes each chunk independently.
+        </p>
+      </div>
+
+      <div class="panel-right">
+        <div class="result-header">
+          <h3 class="result-title">Live Transcript</h3>
+          <div class="result-actions" style="opacity:1;pointer-events:auto">
+            <button class="icon-btn" onclick="copyLiveText()">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="5" y="5" width="9" height="9" rx="1.5" stroke="currentColor" stroke-width="1.5"/><path d="M3 11H2a1 1 0 01-1-1V2a1 1 0 011-1h8a1 1 0 011 1v1" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+              Copy
+            </button>
+            <button class="icon-btn" onclick="clearLive()">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+              Clear
+            </button>
+          </div>
+        </div>
+
+        <div class="live-box" id="liveBox">
+          <div class="empty-state">
+            <div class="pulse-ring"></div>
+            <p>Start recording to see live transcription</p>
+          </div>
+        </div>
+
+        <div class="live-cursor" id="liveCursor" style="display:none">
+          <span class="cursor-blink">●</span> Listening…
+        </div>
+      </div>
+
+    </section>
+
+  </main>
+
+  <!-- ── Toast ────────────────────────────────────────────────── -->
+  <div class="toast" id="toast"></div>
+
+  <script src="/static/js/main.js"></script>
+</body>
+</html>
